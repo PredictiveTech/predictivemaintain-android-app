@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +43,7 @@ class CsvFileSaver @Inject constructor(
             }
         }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun saveWithMediaStore(fileName: String, body: ResponseBody): ExportedReport {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
