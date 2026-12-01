@@ -261,7 +261,9 @@ private fun WorkOrderCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        val techDisplay = technicianName ?: stringResource(R.string.orders_unassigned)
+        val techDisplay = technicianName ?: stringResource(
+            if (order.assignedUserId == null) R.string.orders_unassigned else R.string.orders_assigned_unknown
+        )
         Text(
             text = stringResource(R.string.orders_assigned_technician, techDisplay),
             style = MaterialTheme.typography.bodySmall,

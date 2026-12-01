@@ -110,6 +110,7 @@
     <string name="orders_severity_unknown">Unknown</string>
     <string name="orders_assigned_technician">Technician: %1$s</string>
     <string name="orders_unassigned">-</string>
+    <string name="orders_assigned_unknown">Assigned</string>
     <string name="orders_create_button">Create work order</string>
     <string name="orders_assign_button">Assign</string>
     <string name="orders_reassign_button">Reassign</string>

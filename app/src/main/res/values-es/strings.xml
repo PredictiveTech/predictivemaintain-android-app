@@ -110,6 +110,7 @@
     <string name="orders_severity_unknown">Desconocida</string>
     <string name="orders_assigned_technician">Técnico: %1$s</string>
     <string name="orders_unassigned">-</string>
+    <string name="orders_assigned_unknown">Asignada</string>
     <string name="orders_create_button">Crear orden de trabajo</string>
     <string name="orders_assign_button">Asignar</string>
     <string name="orders_reassign_button">Reasignar</string>

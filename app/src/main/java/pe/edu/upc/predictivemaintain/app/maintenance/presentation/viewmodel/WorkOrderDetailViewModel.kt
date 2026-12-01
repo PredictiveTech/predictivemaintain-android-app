@@ -10,7 +10,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import pe.edu.upc.predictivemaintain.app.core.error.AppError
 import pe.edu.upc.predictivemaintain.app.core.error.Outcome
+import pe.edu.upc.predictivemaintain.app.iam.application.usecase.GetProfileUseCase
 import pe.edu.upc.predictivemaintain.app.iam.application.usecase.ListTechniciansUseCase
+import pe.edu.upc.predictivemaintain.app.iam.domain.entity.Technician
 import pe.edu.upc.predictivemaintain.app.iam.domain.repository.SessionRepository
 import pe.edu.upc.predictivemaintain.app.iam.domain.valueobject.Role
 import pe.edu.upc.predictivemaintain.app.maintenance.application.policy.WorkOrderActionPolicy
@@ -39,6 +41,7 @@ class WorkOrderDetailViewModel @Inject constructor(
     private val listTechniciansUseCase: ListTechniciansUseCase,
     private val workOrderActionPolicy: WorkOrderActionPolicy,
     private val sessionRepository: SessionRepository,
+    private val getProfileUseCase: GetProfileUseCase,
     private val syncCoordinator: SyncCoordinator
 ) : ViewModel() {
 
@@ -60,6 +63,21 @@ class WorkOrderDetailViewModel @Inject constructor(
                 _uiState.value.order?.let { loadOrder(it.id.value) }
             }
         }
+    }
+
+    private var ownDisplayName: String? = null
+
+    /**
+     * Name of the assigned technician. Only managers can list technicians, so a technician resolves their own
+     * name from their profile (which falls back to the saved copy offline). Null when it cannot be resolved.
+     */
+    private suspend fun technicianNameOf(order: WorkOrder, technicians: List<Technician>, currentUserId: String): String? {
+        val assigned = order.assignedUserId?.value ?: return null
+        technicians.find { it.id.value == assigned }?.displayName?.value?.let { return it }
+        if (assigned != currentUserId) return null
+        ownDisplayName?.let { return it }
+        return (getProfileUseCase() as? Outcome.Success)?.data?.profile?.displayName?.value
+            ?.also { ownDisplayName = it }
     }
 
     fun loadOrder(id: String) {
@@ -86,9 +104,7 @@ class WorkOrderDetailViewModel @Inject constructor(
                     val canAssign = workOrderActionPolicy.canAssign(actor, order)
                     val canStart = workOrderActionPolicy.canStart(actor, order)
                     val canComplete = workOrderActionPolicy.canComplete(actor, order)
-                    val assignedName = order.assignedUserId?.let { techId ->
-                        techList.find { it.id.value == techId.value }?.displayName?.value
-                    }
+                    val assignedName = technicianNameOf(order, techList, userId)
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -212,9 +228,7 @@ class WorkOrderDetailViewModel @Inject constructor(
                 val canAssign = workOrderActionPolicy.canAssign(actor, updatedOrder)
                 val canStart = workOrderActionPolicy.canStart(actor, updatedOrder)
                 val canComplete = workOrderActionPolicy.canComplete(actor, updatedOrder)
-                val assignedName = updatedOrder.assignedUserId?.let { techId ->
-                    _uiState.value.availableTechnicians.find { it.id.value == techId.value }?.displayName?.value
-                }
+                val assignedName = technicianNameOf(updatedOrder, _uiState.value.availableTechnicians, userId)
                 _uiState.update {
                     it.copy(
                         isSubmitting = false,
@@ -240,9 +254,7 @@ class WorkOrderDetailViewModel @Inject constructor(
                                 val canAssign = workOrderActionPolicy.canAssign(actor, reloaded)
                                 val canStart = workOrderActionPolicy.canStart(actor, reloaded)
                                 val canComplete = workOrderActionPolicy.canComplete(actor, reloaded)
-                                val assignedName = reloaded.assignedUserId?.let { techId ->
-                                    _uiState.value.availableTechnicians.find { it.id.value == techId.value }?.displayName?.value
-                                }
+                                val assignedName = technicianNameOf(reloaded, _uiState.value.availableTechnicians, userId)
                                 _uiState.update {
                                     it.copy(
                                         isSubmitting = false,

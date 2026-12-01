@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import pe.edu.upc.predictivemaintain.app.core.error.AppError
 import pe.edu.upc.predictivemaintain.app.core.error.Outcome
+import pe.edu.upc.predictivemaintain.app.iam.application.usecase.GetProfileUseCase
 import pe.edu.upc.predictivemaintain.app.iam.application.usecase.ListTechniciansUseCase
 import pe.edu.upc.predictivemaintain.app.iam.domain.repository.SessionRepository
 import pe.edu.upc.predictivemaintain.app.iam.domain.valueobject.Role
@@ -26,6 +27,7 @@ class WorkOrdersViewModel @Inject constructor(
     private val listWorkOrdersUseCase: ListWorkOrdersUseCase,
     private val listTechniciansUseCase: ListTechniciansUseCase,
     private val sessionRepository: SessionRepository,
+    private val getProfileUseCase: GetProfileUseCase,
     private val syncCoordinator: SyncCoordinator
 ) : ViewModel() {
 
@@ -91,6 +93,12 @@ class WorkOrdersViewModel @Inject constructor(
                         _uiState.update { it.copy(technicianNames = map) }
                     }
                     is Outcome.Failure -> { /* Ignore error on background technician load */ }
+                }
+            } else if (isTechnician && session != null) {
+                // Technicians cannot list the others, but their own orders carry their own id.
+                val own = (getProfileUseCase() as? Outcome.Success)?.data?.profile?.displayName?.value
+                if (own != null) {
+                    _uiState.update { it.copy(technicianNames = mapOf(session.userId.value to own)) }
                 }
             }
             loadOrdersInternal(page = 0, isRefresh = false)

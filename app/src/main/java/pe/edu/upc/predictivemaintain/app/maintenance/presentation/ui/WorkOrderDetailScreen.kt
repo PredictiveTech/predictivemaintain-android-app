@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import pe.edu.upc.predictivemaintain.app.core.ui.displayDateTime
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -135,7 +136,9 @@ fun WorkOrderDetailScreen(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    val techName = uiState.assignedTechnicianName ?: stringResource(R.string.orders_unassigned)
+                    val techName = uiState.assignedTechnicianName ?: stringResource(
+                        if (order.assignedUserId == null) R.string.orders_unassigned else R.string.orders_assigned_unknown
+                    )
                     Text(
                         text = stringResource(R.string.orders_assigned_technician, techName),
                         style = MaterialTheme.typography.bodyLarge
@@ -144,14 +147,14 @@ fun WorkOrderDetailScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = stringResource(R.string.orders_detail_opened, order.openedAt.toString()),
+                        text = stringResource(R.string.orders_detail_opened, order.openedAt.displayDateTime()),
                         style = MaterialTheme.typography.bodyMedium
                     )
 
                     if (order.completedAt != null) {
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = stringResource(R.string.orders_detail_completed, order.completedAt.toString()),
+                            text = stringResource(R.string.orders_detail_completed, order.completedAt.displayDateTime()),
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
