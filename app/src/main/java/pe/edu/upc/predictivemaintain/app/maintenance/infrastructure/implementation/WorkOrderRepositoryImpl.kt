@@ -31,8 +31,11 @@ import pe.edu.upc.predictivemaintain.app.maintenance.infrastructure.remote.Compl
 import pe.edu.upc.predictivemaintain.app.maintenance.infrastructure.remote.CreateWorkOrderRequestDto
 import pe.edu.upc.predictivemaintain.app.maintenance.infrastructure.remote.StartWorkOrderRequestDto
 import pe.edu.upc.predictivemaintain.app.maintenance.infrastructure.remote.WorkOrderApiService
+import pe.edu.upc.predictivemaintain.app.iam.domain.valueobject.Role
+import pe.edu.upc.predictivemaintain.app.maintenance.domain.sync.PendingOperationOverlay
 import java.time.Instant
 import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
 import javax.inject.Inject
 
 class WorkOrderRepositoryImpl @Inject constructor(
@@ -50,14 +53,70 @@ class WorkOrderRepositoryImpl @Inject constructor(
         size: Int
     ): Outcome<PageResult<WorkOrder>> {
         val statusQuery = WorkOrderMapper.statusToApiQuery(status)
+        val pending = pendingQueue.list()
         return when (val apiResult = safeApiCall(errorParser) {
             apiService.getWorkOrders(status = statusQuery, page = page, size = size)
         }) {
-            is Outcome.Success -> WorkOrderMapper.toDomain(apiResult.data).also { mapped ->
-                if (mapped is Outcome.Success) cache.putAll(mapped.data.items)
+            is Outcome.Success -> when (val mapped = WorkOrderMapper.toDomain(apiResult.data)) {
+                is Outcome.Success -> Outcome.Success(fromServer(mapped.data, pending, status))
+                is Outcome.Failure -> mapped
             }
-            is Outcome.Failure -> apiResult
+            is Outcome.Failure ->
+                if (apiResult.error is AppError.Network) fromCache(pending, status, page, size) ?: apiResult
+                else apiResult
         }
+    }
+
+    /**
+     * Caches the page and shows it with the queued actions applied. Rows that have a queued action keep their
+     * local state: the server has not seen the action yet, so its copy is older than ours.
+     */
+    private suspend fun fromServer(
+        page: PageResult<WorkOrder>,
+        pending: List<PendingOperation>,
+        status: WorkOrderStatus?
+    ): PageResult<WorkOrder> {
+        val pendingIds = pending.map { it.workOrderId }.toSet()
+        cache.putAll(page.items.filter { it.id.value !in pendingIds })
+        val items = PendingOperationOverlay.applyAll(page.items, pending)
+            .filter { status == null || it.status == status }
+        val extra = if (page.page == 0 && status != null && pendingIds.isNotEmpty()) {
+            // Orders whose queued action moved them into this filter while the server still lists them elsewhere.
+            val listed = items.map { it.id.value }.toSet()
+            PendingOperationOverlay.applyAll(cache.getAll().filter { it.id.value in pendingIds }, pending)
+                .filter { it.status == status && it.id.value !in listed }
+        } else emptyList()
+        return page.copy(items = items + extra)
+    }
+
+    /**
+     * Offline: the list is the Room copy of the technician's orders with the queued actions applied. Only reads
+     * the cache, so a failed refresh never changes it. Returns null when nothing is cached, so the caller keeps
+     * the network error instead of showing an empty list.
+     */
+    private suspend fun fromCache(
+        pending: List<PendingOperation>,
+        status: WorkOrderStatus?,
+        page: Int,
+        size: Int
+    ): Outcome<PageResult<WorkOrder>>? {
+        val session = sessionRepository.currentSession()
+        val onlyOwn = session != null &&
+            Role.TECHNICIAN in session.roles && Role.MAINTENANCE_MANAGER !in session.roles
+        val visible = cache.getAll().filter { !onlyOwn || it.assignedUserId?.value == session?.userId?.value }
+        if (visible.isEmpty()) return null
+
+        val matching = PendingOperationOverlay.applyAll(visible, pending)
+            .filter { status == null || it.status == status }
+        val pageSize = size.coerceAtLeast(1)
+        return Outcome.Success(
+            PageResult(
+                items = matching.drop(page * pageSize).take(pageSize),
+                page = page,
+                totalPages = (matching.size + pageSize - 1) / pageSize,
+                totalElements = matching.size.toLong()
+            )
+        )
     }
 
     override suspend fun getWorkOrder(id: WorkOrderId): Outcome<WorkOrder> {
@@ -146,30 +205,61 @@ class WorkOrderRepositoryImpl @Inject constructor(
         summary: String?
     ): Outcome<WorkOrder> {
         if (failure.error !is AppError.Network) return failure
-        val current = cache.get(id.value) ?: return failure
-        val userId = sessionRepository.currentSession()?.userId?.value ?: return failure
+        val userId = sessionRepository.currentSession()?.userId?.value ?: return notSaved()
 
-        val performedAt = Instant.now()
-        pendingQueue.enqueue(
-            PendingOperation(
-                operationId = UUID.randomUUID().toString(),
-                workOrderId = id.value,
-                userId = userId,
-                type = type,
-                performedAt = performedAt,
-                summary = summary
+        val operation = PendingOperation(
+            operationId = UUID.randomUUID().toString(),
+            workOrderId = id.value,
+            userId = userId,
+            type = type,
+            performedAt = Instant.now(),
+            summary = summary
+        )
+        try {
+            pendingQueue.enqueue(operation)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return notSaved()
+        }
+
+        // The action is in the queue from here on. The cached copy only serves to show the optimistic state,
+        // so a missing or unreadable row no longer loses the action.
+        val current = try {
+            cache.get(id.value)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        } ?: return Outcome.Failure(
+            AppError.Api(
+                httpStatus = 0,
+                code = QUEUED_WITHOUT_LOCAL_COPY,
+                detail = "No connection. The action was saved and will be sent when you are back online."
             )
         )
-        val optimistic = when (type) {
-            SyncOperationType.START -> current.copy(status = WorkOrderStatus.IN_PROGRESS)
-            SyncOperationType.COMPLETE -> current.copy(
-                status = WorkOrderStatus.COMPLETED,
-                summary = summary,
-                completedAt = performedAt
-            )
+        val optimistic = PendingOperationOverlay.apply(current, listOf(operation))
+        try {
+            cache.put(optimistic)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The queue is what matters; the optimistic state is still returned.
         }
-        cache.put(optimistic)
         return Outcome.Success(optimistic)
+    }
+
+    private fun notSaved(): Outcome.Failure = Outcome.Failure(
+        AppError.Api(
+            httpStatus = 0,
+            code = OFFLINE_ACTION_NOT_SAVED,
+            detail = "No connection, and the action could not be saved on this device. Please try again."
+        )
+    )
+
+    private companion object {
+        const val OFFLINE_ACTION_NOT_SAVED = "OFFLINE_ACTION_NOT_SAVED"
+        const val QUEUED_WITHOUT_LOCAL_COPY = "OFFLINE_QUEUED_WITHOUT_LOCAL_COPY"
     }
 
     override suspend fun uploadAttachment(

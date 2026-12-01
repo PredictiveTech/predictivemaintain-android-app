@@ -161,9 +161,13 @@ class WorkOrderDetailViewModel @Inject constructor(
                         refreshAttachments(order.id)
                     }
                     is Outcome.Failure -> {
-                        _uiState.update {
-                            it.copy(isSubmitting = false, errorMessage = formatError(upload.error))
-                        }
+                        // A photo cannot be queued, and without connection the completion would otherwise be lost
+                        // behind this error: tell the technician how to complete the order offline.
+                        val message = if (upload.error is AppError.Network) {
+                            "No connection: the photo cannot be uploaded now. Remove the photo to complete " +
+                                "the work order offline; it will sync when you are back online."
+                        } else formatError(upload.error)
+                        _uiState.update { it.copy(isSubmitting = false, errorMessage = message) }
                         return@launch
                     }
                 }

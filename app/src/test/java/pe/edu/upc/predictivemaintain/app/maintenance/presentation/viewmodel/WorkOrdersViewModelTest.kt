@@ -160,6 +160,20 @@ class WorkOrdersViewModelTest {
     }
 
     @Test
+    fun `retrying offline with an empty list keeps the error instead of the empty state`() = runTest {
+        fakeWorkOrderRepository.listWorkOrdersResult = Outcome.Failure(AppError.Network())
+        viewModel.init()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        viewModel.refresh() // what the Retry button calls
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertTrue(state.isErrorState)
+        assertTrue(state.orders.isEmpty())
+    }
+
+    @Test
     fun `a failed refresh keeps previous items`() = runTest {
         fakeWorkOrderRepository.listWorkOrdersResult = Outcome.Success(
             PageResult(items = listOf(sampleOrder), page = 0, totalPages = 1, totalElements = 1)

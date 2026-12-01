@@ -160,7 +160,8 @@ class WorkOrdersViewModel @Inject constructor(
                         isRefreshing = false,
                         isLoadingMore = false,
                         errorMessage = message,
-                        isErrorState = currentOrders.isEmpty() && !isRefresh && !isLoadMore
+                        // Nothing to show: keep the error and its Retry, whether this was a refresh or not.
+                        isErrorState = currentOrders.isEmpty()
                     )
                 }
             }
