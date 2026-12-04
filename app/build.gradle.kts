@@ -22,11 +22,24 @@ android {
         buildConfigField("String", "BASE_URL", "\"https://predictivemaintain-backend-production.up.railway.app/api/v1/\"")
     }
 
+    signingConfigs {
+        val storePath = providers.gradleProperty("RELEASE_STORE_FILE").orNull
+        if (storePath != null) {
+            create("release") {
+                storeFile = file(storePath)
+                storePassword = providers.gradleProperty("RELEASE_STORE_PASSWORD").get()
+                keyAlias = providers.gradleProperty("RELEASE_KEY_ALIAS").get()
+                keyPassword = providers.gradleProperty("RELEASE_KEY_PASSWORD").get()
+            }
+        }
+    }
+
     buildTypes {
         release {
             optimization {
                 enable = false
             }
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
     compileOptions {
