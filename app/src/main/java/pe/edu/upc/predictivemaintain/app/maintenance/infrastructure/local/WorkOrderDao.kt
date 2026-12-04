@@ -13,6 +13,9 @@ interface WorkOrderDao {
     @Upsert
     suspend fun upsertAll(orders: List<WorkOrderEntity>)
 
+    @Query("SELECT * FROM work_orders ORDER BY opened_at DESC, id")
+    suspend fun getAll(): List<WorkOrderEntity>
+
     @Query("SELECT * FROM work_orders WHERE id = :id")
     suspend fun getById(id: String): WorkOrderEntity?
 

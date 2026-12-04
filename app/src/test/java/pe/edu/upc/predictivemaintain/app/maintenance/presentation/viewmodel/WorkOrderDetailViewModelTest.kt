@@ -12,6 +12,11 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import pe.edu.upc.predictivemaintain.app.iam.application.usecase.GetProfileUseCase
+import pe.edu.upc.predictivemaintain.app.iam.domain.entity.UserProfile
+import pe.edu.upc.predictivemaintain.app.iam.domain.valueobject.DisplayName
+import pe.edu.upc.predictivemaintain.app.iam.domain.valueobject.Email
+import pe.edu.upc.predictivemaintain.app.iam.fakes.FakeAuthRepository
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,6 +61,7 @@ class WorkOrderDetailViewModelTest {
     private lateinit var fakeWorkOrderRepository: FakeWorkOrderRepository
     private lateinit var fakeUserDirectoryRepository: FakeUserDirectoryRepository
     private lateinit var fakeSessionRepository: FakeSessionRepository
+    private lateinit var fakeAuthRepository: FakeAuthRepository
     private lateinit var viewModel: WorkOrderDetailViewModel
 
     private val sampleOrder = WorkOrder(
@@ -89,12 +95,19 @@ class WorkOrderDetailViewModelTest {
         expiresAt = Instant.now().plusSeconds(3600)
     )
 
+
+    private fun profileOf(id: String, name: String) = UserProfile(
+        id = UserId(id), tenantId = TenantId("tenant-1"), email = Email("a@plant.com"),
+        displayName = DisplayName(name), active = true, roles = listOf(Role.TECHNICIAN)
+    )
+
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         fakeWorkOrderRepository = FakeWorkOrderRepository()
         fakeUserDirectoryRepository = FakeUserDirectoryRepository()
         fakeSessionRepository = FakeSessionRepository()
+        fakeAuthRepository = FakeAuthRepository()
 
         val getWorkOrderUseCase = GetWorkOrderUseCase(fakeWorkOrderRepository)
         val assignWorkOrderUseCase = AssignWorkOrderUseCase(fakeWorkOrderRepository)
@@ -113,6 +126,7 @@ class WorkOrderDetailViewModelTest {
             listTechniciansUseCase = listTechniciansUseCase,
             workOrderActionPolicy = workOrderActionPolicy,
             sessionRepository = fakeSessionRepository,
+            getProfileUseCase = GetProfileUseCase(fakeAuthRepository, fakeSessionRepository),
             syncCoordinator = SyncCoordinator(
             FakeConnectivityObserver(),
             FakePendingOperationQueue().let { q -> q },
@@ -148,6 +162,30 @@ class WorkOrderDetailViewModelTest {
         assertEquals("tech-1", state.order?.assignedUserId?.value)
         assertEquals(WorkOrderStatus.ASSIGNED, state.order?.status)
         assertNotNull(state.successMessage)
+    }
+
+    @Test
+    fun `a technician sees their own name on an order assigned to them`() = runTest {
+        fakeSessionRepository.saveSession(technicianSession)
+        fakeAuthRepository.fetchProfileResult = Outcome.Success(profileOf("tech-1", "Ana Torres"))
+        fakeWorkOrderRepository.getWorkOrderResult =
+            Outcome.Success(sampleOrder.copy(assignedUserId = TechnicianId("tech-1")))
+
+        viewModel.loadOrder("wo-1")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("Ana Torres", viewModel.uiState.value.assignedTechnicianName)
+    }
+
+    @Test
+    fun `an unassigned order has no technician name`() = runTest {
+        fakeSessionRepository.saveSession(technicianSession)
+        fakeWorkOrderRepository.getWorkOrderResult = Outcome.Success(sampleOrder)
+
+        viewModel.loadOrder("wo-1")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.assignedTechnicianName)
     }
 
     @Test

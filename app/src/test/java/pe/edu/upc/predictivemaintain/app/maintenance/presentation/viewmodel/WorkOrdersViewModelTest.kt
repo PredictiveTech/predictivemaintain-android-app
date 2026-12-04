@@ -12,6 +12,11 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import pe.edu.upc.predictivemaintain.app.iam.application.usecase.GetProfileUseCase
+import pe.edu.upc.predictivemaintain.app.iam.domain.entity.UserProfile
+import pe.edu.upc.predictivemaintain.app.iam.domain.valueobject.DisplayName
+import pe.edu.upc.predictivemaintain.app.iam.domain.valueobject.Email
+import pe.edu.upc.predictivemaintain.app.iam.fakes.FakeAuthRepository
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,8 +30,6 @@ import pe.edu.upc.predictivemaintain.app.iam.application.usecase.ListTechnicians
 import pe.edu.upc.predictivemaintain.app.iam.domain.entity.AuthSession
 import pe.edu.upc.predictivemaintain.app.iam.domain.entity.Technician
 import pe.edu.upc.predictivemaintain.app.iam.domain.valueobject.AccessToken
-import pe.edu.upc.predictivemaintain.app.iam.domain.valueobject.DisplayName
-import pe.edu.upc.predictivemaintain.app.iam.domain.valueobject.Email
 import pe.edu.upc.predictivemaintain.app.iam.domain.valueobject.Role
 import pe.edu.upc.predictivemaintain.app.iam.domain.valueobject.TenantId
 import pe.edu.upc.predictivemaintain.app.iam.domain.valueobject.UserId
@@ -50,6 +53,7 @@ class WorkOrdersViewModelTest {
     private lateinit var fakeWorkOrderRepository: FakeWorkOrderRepository
     private lateinit var fakeUserDirectoryRepository: FakeUserDirectoryRepository
     private lateinit var fakeSessionRepository: FakeSessionRepository
+    private lateinit var fakeAuthRepository: FakeAuthRepository
     private lateinit var viewModel: WorkOrdersViewModel
 
     private val sampleOrder = WorkOrder(
@@ -67,12 +71,19 @@ class WorkOrdersViewModelTest {
         version = 1L
     )
 
+
+    private fun profileOf(id: String, name: String) = UserProfile(
+        id = UserId(id), tenantId = TenantId("tenant-1"), email = Email("a@plant.com"),
+        displayName = DisplayName(name), active = true, roles = listOf(Role.TECHNICIAN)
+    )
+
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         fakeWorkOrderRepository = FakeWorkOrderRepository()
         fakeUserDirectoryRepository = FakeUserDirectoryRepository()
         fakeSessionRepository = FakeSessionRepository()
+        fakeAuthRepository = FakeAuthRepository()
 
         val listWorkOrdersUseCase = ListWorkOrdersUseCase(fakeWorkOrderRepository)
         val listTechniciansUseCase = ListTechniciansUseCase(fakeUserDirectoryRepository)
@@ -81,6 +92,7 @@ class WorkOrdersViewModelTest {
             listWorkOrdersUseCase = listWorkOrdersUseCase,
             listTechniciansUseCase = listTechniciansUseCase,
             sessionRepository = fakeSessionRepository,
+            getProfileUseCase = GetProfileUseCase(fakeAuthRepository, fakeSessionRepository),
             syncCoordinator = SyncCoordinator(
             FakeConnectivityObserver(),
             FakePendingOperationQueue().let { q -> q },
@@ -124,7 +136,9 @@ class WorkOrdersViewModelTest {
     }
 
     @Test
-    fun `technician names are NOT requested for a technician`() = runTest {
+    fun `a technician only gets their own name, without listing technicians`() = runTest {
+        fakeAuthRepository.fetchProfileResult = Outcome.Success(profileOf("tech-1", "Ana Torres"))
+        fakeUserDirectoryRepository.listTechniciansResult = Outcome.Failure(AppError.Api(403, "FORBIDDEN", "no"))
         val technicianSession = AuthSession(
             userId = UserId("tech-1"),
             tenantId = TenantId("tenant-1"),
@@ -144,7 +158,7 @@ class WorkOrdersViewModelTest {
         val state = viewModel.uiState.value
         assertTrue(state.isTechnician)
         assertFalse(state.isManager)
-        assertTrue(state.technicianNames.isEmpty())
+        assertEquals(mapOf("tech-1" to "Ana Torres"), state.technicianNames)
     }
 
     @Test
@@ -152,6 +166,20 @@ class WorkOrdersViewModelTest {
         fakeWorkOrderRepository.listWorkOrdersResult = Outcome.Failure(AppError.Network())
 
         viewModel.init()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertTrue(state.isErrorState)
+        assertTrue(state.orders.isEmpty())
+    }
+
+    @Test
+    fun `retrying offline with an empty list keeps the error instead of the empty state`() = runTest {
+        fakeWorkOrderRepository.listWorkOrdersResult = Outcome.Failure(AppError.Network())
+        viewModel.init()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        viewModel.refresh() // what the Retry button calls
         testDispatcher.scheduler.advanceUntilIdle()
 
         val state = viewModel.uiState.value

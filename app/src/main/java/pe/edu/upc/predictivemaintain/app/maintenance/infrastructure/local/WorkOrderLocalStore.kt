@@ -22,6 +22,9 @@ class WorkOrderLocalStore @Inject constructor(
         dao.upsertAll(orders.map { it.toEntity(now) })
     }
 
+    /** Every cached order, newest first. Rows that cannot be read back are skipped. */
+    suspend fun getAll(): List<WorkOrder> = dao.getAll().mapNotNull { it.toDomainOrNull() }
+
     suspend fun get(id: String): WorkOrder? = dao.getById(id)?.toDomainOrNull()
 
     /** Replaces the local state with what the server said after a synchronization. */

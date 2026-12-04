@@ -44,15 +44,10 @@ import pe.edu.upc.predictivemaintain.app.core.ui.StatusTone
 import pe.edu.upc.predictivemaintain.app.maintenance.domain.entity.AssetEvent
 import pe.edu.upc.predictivemaintain.app.maintenance.domain.valueobject.AlertSeverity
 import pe.edu.upc.predictivemaintain.app.maintenance.presentation.viewmodel.AssetAvailabilityViewModel
+import pe.edu.upc.predictivemaintain.app.core.ui.displayDateTime
 import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
-private val dateTimeFormatter: DateTimeFormatter =
-    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
-
-private fun Instant.display(): String = dateTimeFormatter.format(atZone(ZoneId.systemDefault()))
+private fun Instant.display(): String = displayDateTime()
 
 /** US-14: failure history and availability of one asset. US-16: export action. Manager only. */
 @OptIn(ExperimentalMaterial3Api::class)
